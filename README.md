@@ -128,3 +128,223 @@ seeder/           JSON-driven database seeder
 ## How it works, briefly
 
 Two separate values are stored per sensitive field: an encrypted value (reversible, but different every time even for the same input) and a search index value (irreversible, but the same every time for the same input). The first lets you get the real data back; the second lets the database find a matching row without ever decrypting anything. Neither one alone can do both jobs, that split is intentional, not duplication.
+
+## Request Flows
+
+Step-by-step for each operation, down to where encryption, decryption, and the actual lookups happen. No function or type names, just what occurs and in what order.
+
+### List (pagination)
+
+```
+Client sends: page number, page size, optional status filter
+        │
+        ▼
+Query records table:
+  WHERE status = filter (if given)
+  ORDER BY created_at DESC
+  LIMIT page size OFFSET (page - 1) * page size
+        │
+        ▼
+Run a separate COUNT query with the same filter, for total pages
+        │
+        ▼
+Collect the encryption key ID stored on each returned row
+        │
+        ▼
+Split those key IDs into: already held in memory / not held in memory
+        │
+        ▼
+For the ones not in memory:
+  query the key table WHERE id IN (those key IDs)   ← one query, not one per row
+        │
+        ▼
+For each key row found:
+  already destroyed, or nothing stored? ──yes──► skip it, that record stays undecrypted
+        │no
+        ▼
+  decrypt the stored wrapped key using the master key
+  (this step also checks the wrapped key hasn't been tampered with, fails if so)
+        │
+        ▼
+  keep the now-plain key in memory for a while, so the next page reusing
+  the same customer's key skips this step entirely
+        │
+        ▼
+For every record in the page, using its (now available) key:
+  for each sensitive field on that record:
+    derive a field-specific key from the record's key
+        │
+        ▼
+    decrypt that field's stored ciphertext with the field-specific key
+    (this also checks the ciphertext hasn't been tampered with, fails if so)
+        │
+        ▼
+Write one audit log row: actor, "decrypt", how many records were just decrypted
+        │
+        ▼
+Return the page (decrypted fields) + total count
+```
+
+One page load means one records query, one batched key query, and a small burst of decrypt operations, never a decrypt-then-query loop per row.
+
+### Search by email or phone
+
+```
+Client sends: a raw email or phone string
+        │
+        ▼
+Normalize it:
+  email → trim spaces, lowercase
+  phone → strip everything but digits, normalize the country code prefix
+        │
+        ▼
+Compute a keyed hash of the normalized value, using the currently active search key
+        │
+        ▼
+Query records table:
+  email → WHERE email search hash = the computed hash
+          OR previous-generation email search hash = a hash computed with the
+          previous search key (covers an in-progress key rotation)
+  phone → WHERE phone search hash = the computed hash
+        │
+        ▼
+No row returned? ──yes──► Return not found
+        │no
+        ▼
+Take the matching row's key ID, get its key the same way List does
+(memory first, key table if not cached, decrypt the wrapped key)
+        │
+        ▼
+For each sensitive field on that row: derive its field-specific key,
+decrypt the stored ciphertext (tamper-checked, same as above)
+        │
+        ▼
+Normalize the just-decrypted email/phone the same way the input was normalized,
+then compare it character-for-character against what the client sent
+        │
+        ▼
+Doesn't match? ──yes──► treat as not found (a hash collision, effectively never happens)
+        │no
+        ▼
+Write one audit log row: actor, "search", 1 record
+        │
+        ▼
+Return the record
+```
+
+The hash comparison happens twice: once inside the database query (cheap, no decryption needed), once again in plain text after decrypting, as a safety net against the hash ever matching two different values.
+
+### Create
+
+```
+Client sends: full name, email, phone, address, date of birth (all as plain text)
+        │
+        ▼
+Normalize email and phone exactly like search does
+        │
+        ▼
+Compute the email's keyed hash, query records table WHERE email search hash = it
+        │
+        ▼
+Found an existing row? ──yes──► Reject: email already registered
+        │no
+        ▼
+Generate a brand new random encryption key, just for this one record
+        │
+        ▼
+Encrypt that new key using the master key, insert it into the key table,
+keep the ID it was given
+        │
+        ▼
+For each sensitive field (name, email, phone, address, date of birth):
+  derive a field-specific key from the new record key
+        │
+        ▼
+  encrypt the field's plain text with a fresh random nonce, and bind the
+  result to this record's own ID (so it can never be copied onto another row)
+        │
+        ▼
+Compute the keyed hash for email (this one must stay unique) and for phone
+        │
+        ▼
+Insert one new row: the encrypted fields, both hashes, the key ID, status,
+timestamps
+        │
+        ▼
+Write one audit log row: actor, "encrypt", 1 record
+        │
+        ▼
+Return the record as plain text (already in memory, no decrypt needed)
+```
+
+### Update
+
+```
+Client sends: a record ID and only the fields being changed
+        │
+        ▼
+Query records table WHERE id = that ID
+        │
+        ▼
+Not found? ──yes──► Return not found
+        │no
+        ▼
+Is email one of the changed fields? ──no──────────────────────┐
+        │yes                                                  │
+        ▼                                                      │
+Normalize the new email, compute its keyed hash,                │
+query WHERE email search hash = it                              │
+        │                                                      │
+        ▼                                                      │
+Found, belonging to someone else? ──yes──► Reject: conflict     │
+        │no                                                    │
+        ▼                                                      │
+Merge the incoming changes into the loaded record ◄─────────────┘
+        │
+        ▼
+Look up this record's own key in the key table
+(the same key made back at create time, no new key is made)
+        │
+        ▼
+For each sensitive field: derive its field-specific key,
+encrypt with a brand new random nonce, replacing the old
+ciphertext entirely, even for fields that didn't change
+        │
+        ▼
+Recompute the keyed hashes for email and phone
+        │
+        ▼
+Save the row: UPDATE records table WHERE id = that ID
+        │
+        ▼
+Write one audit log row: actor, "encrypt", 1 record
+        │
+        ▼
+Return the updated record
+```
+
+Every field gets re-encrypted on update, not just the ones that changed, because it's already re-deriving keys and touching the row anyway.
+
+### Shred (delete)
+
+```
+Client sends: a record ID
+        │
+        ▼
+Query records table WHERE id = that ID, just enough to read its key ID
+        │
+        ▼
+Not found? ──yes──► Return not found
+        │no
+        ▼
+Update the key table WHERE id = that key ID:
+  status = destroyed, stored wrapped key = removed
+        │
+        ▼
+Write one audit log row: actor, "shred", 1 record
+        │
+        ▼
+Return success
+```
+
+Nothing in the records table changes. The next time anyone queries this record, the key lookup step above (in List or Search) finds status = destroyed, skips the unwrap and decrypt steps entirely, and that record's fields simply come back empty.
