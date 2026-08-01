@@ -68,6 +68,7 @@ func (repo *CustomerStoreRepository) Create(ctx context.Context, entity *entitie
 	}
 
 	crypto.LogAccess(ctx, repo.db, crypto.ActorFromContext(ctx), "encrypt", "customers", 1)
+	maskCustomerPII(entity)
 	return entity
 }
 
@@ -100,6 +101,7 @@ func (repo *CustomerStoreRepository) Update(ctx context.Context, entity *entitie
 	}
 
 	crypto.LogAccess(ctx, repo.db, crypto.ActorFromContext(ctx), "encrypt", "customers", 1)
+	maskCustomerPII(entity)
 	return entity
 }
 

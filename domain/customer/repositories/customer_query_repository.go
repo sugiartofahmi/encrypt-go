@@ -15,6 +15,7 @@ import (
 	"go-service/infrastructure/crypto"
 	infradtos "go-service/infrastructure/dtos"
 	"go-service/infrastructure/exceptions"
+	"go-service/infrastructure/masking"
 	"go-service/infrastructure/utils"
 )
 
@@ -60,6 +61,7 @@ func (r *CustomerQueryRepository) Pagination(ctx context.Context, dto *customerD
 
 	result.Data = make([]*entities.CustomerEntity, len(decrypted))
 	for i := range decrypted {
+		maskCustomerPII(&decrypted[i])
 		result.Data[i] = &decrypted[i]
 	}
 	return &result
@@ -82,6 +84,18 @@ func (r *CustomerQueryRepository) FindOneById(ctx context.Context, id uuid.UUID)
 	}
 	crypto.LogAccess(ctx, r.db, crypto.ActorFromContext(ctx), "decrypt", "customers", len(decrypted))
 	return &decrypted[0]
+}
+
+// FindOneByIdForDisplay is FindOneById with PII masked, for anything that
+// returns straight to a client. FindOneById itself must stay unmasked --
+// see the interface doc comment for why.
+func (r *CustomerQueryRepository) FindOneByIdForDisplay(ctx context.Context, id uuid.UUID) *entities.CustomerEntity {
+	entity := r.FindOneById(ctx, id)
+	if entity == nil {
+		return nil
+	}
+	maskCustomerPII(entity)
+	return entity
 }
 
 // FindOneByEmail is an exact search via blind index. The OR on
@@ -117,6 +131,7 @@ func (r *CustomerQueryRepository) FindOneByEmail(ctx context.Context, email stri
 	// A truncated blind index can produce a false positive -- verify after decrypt.
 	for i := range decrypted {
 		if crypto.NormEmail(decrypted[i].Email) == normalizedEmail {
+			maskCustomerPII(&decrypted[i])
 			return &decrypted[i]
 		}
 	}
@@ -146,6 +161,7 @@ func (r *CustomerQueryRepository) FindOneByPhone(ctx context.Context, phone stri
 
 	for i := range decrypted {
 		if crypto.NormPhone(decrypted[i].Phone) == normalizedPhone {
+			maskCustomerPII(&decrypted[i])
 			return &decrypted[i]
 		}
 	}
@@ -223,4 +239,12 @@ func (r *CustomerQueryRepository) decryptAll(ctx context.Context, rows []entitie
 		out = append(out, row)
 	}
 	return out, nil
+}
+
+// maskCustomerPII redacts the fields the caller asked to have masked in
+// API responses. address and date_of_birth are left as-is, out of scope.
+func maskCustomerPII(entity *entities.CustomerEntity) {
+	entity.FullName = masking.Mask(entity.FullName)
+	entity.Email = masking.Mask(entity.Email)
+	entity.Phone = masking.Mask(entity.Phone)
 }

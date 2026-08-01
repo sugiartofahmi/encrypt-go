@@ -33,7 +33,7 @@ func (s *CustomerService) Pagination(ctx context.Context, dto *customerDtos.Cust
 }
 
 func (s *CustomerService) Detail(ctx context.Context, id uuid.UUID) *entities.CustomerEntity {
-	customer := s.customerQueryRepository.FindOneById(ctx, id)
+	customer := s.customerQueryRepository.FindOneByIdForDisplay(ctx, id)
 	isCustomerNotFound := customer == nil
 	if isCustomerNotFound {
 		panic(*exceptions.NotFoundException(customerConstants.CUSTOMER_NOT_FOUND))
