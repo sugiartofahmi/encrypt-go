@@ -1,0 +1,5 @@
+[
+    { "full_name": "Siti Rahmawati", "email": "siti.rahmawati@example.com", "phone": "081234567890", "address": "Jl. Ijen 12, Malang", "date_of_birth": "1993-04-11" },
+    { "full_name": "Bagus Pratama",  "email": "bagus.pratama@example.com",  "phone": "081234567891", "address": "Jl. Soekarno Hatta 5, Malang", "date_of_birth": "1988-09-02" },
+    { "full_name": "Dewi Lestari",   "email": "dewi.lestari@example.com",   "phone": "085711223344", "address": "Jl. Veteran 88, Malang", "date_of_birth": "1999-01-20" }
+]

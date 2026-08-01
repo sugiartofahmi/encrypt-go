@@ -7,7 +7,9 @@ import (
 )
 
 func Run(db *gorm.DB, seederCommands []string) error {
-	listSeeders := map[string]Seeder{}
+	listSeeders := map[string]Seeder{
+		"CustomerSeeder": NewCustomerSeeder(),
+	}
 
 	if len(seederCommands) > 0 {
 		for _, name := range seederCommands {
