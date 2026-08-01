@@ -20,22 +20,7 @@ import (
 	"go-service/infrastructure/middlewares"
 	"go-service/infrastructure/singleton"
 
-	userInterfaces "go-service/domain/user/interfaces"
-	userRepositories "go-service/domain/user/repositories"
-	userServices "go-service/domain/user/services"
-
-	roleInterfaces "go-service/domain/role/interfaces"
-	roleRepositories "go-service/domain/role/repositories"
-	roleServices "go-service/domain/role/services"
-
-	authInterfaces "go-service/domain/auth/interfaces"
-	authRepositories "go-service/domain/auth/repositories"
-	authServices "go-service/domain/auth/services"
-
 	healthController "go-service/presentation/api/health/controller"
-	roleController "go-service/presentation/api/v1/role/controller"
-	userController "go-service/presentation/api/v1/user/controller"
-	authController "go-service/presentation/api/v1/auth/controller"
 
 	redisFactory "go-service/infrastructure/redis/factories"
 	redisInterfaces "go-service/infrastructure/redis/interfaces"
@@ -48,25 +33,14 @@ import (
 )
 
 var (
-	router                       *gin.Engine
-	redisCache                  redisInterfaces.RedisCacheInterface
-	userQueryRepository         userInterfaces.UserQueryRepositoryInterface
-	userStoreRepository         userInterfaces.UserStoreRepositoryInterface
-	userRoleQueryRepository     userInterfaces.UserRoleQueryRepositoryInterface
-	userService                 userInterfaces.UserServiceInterface
-	roleQueryRepository         roleInterfaces.RoleQueryRepositoryInterface
-	roleStoreRepository         roleInterfaces.RoleStoreRepositoryInterface
-	roleService                 roleInterfaces.RoleServiceInterface
-	authUserQueryRepository     authInterfaces.AuthUserQueryRepositoryInterface
-	authUserStoreRepository     authInterfaces.AuthUserStoreRepositoryInterface
-	authRoleQueryRepository     authInterfaces.AuthRoleQueryRepositoryInterface
-	authService                 authInterfaces.AuthServiceInterface
-	execMigration               *string
-	flagMigration               *string
-	migrationFileName           *string
-	autoMigrateFlag             *string
-	flagSeeder                 *string
-	seederTarget               *string
+	router            *gin.Engine
+	redisCache        redisInterfaces.RedisCacheInterface
+	execMigration     *string
+	flagMigration     *string
+	migrationFileName *string
+	autoMigrateFlag   *string
+	flagSeeder        *string
+	seederTarget      *string
 )
 
 func main() {
@@ -76,8 +50,6 @@ func main() {
 	runnerAutoMigrate()
 	runnerSeeder()
 	initializeRouter()
-	initializeRepositories()
-	initializeServices()
 	initializeControllers()
 	initializeHttpServer()
 }
@@ -187,30 +159,8 @@ func initializeSchedulers() {
 	log.Println("schedulers initialized")
 }
 
-func initializeRepositories() {
-	userQueryRepository         = userRepositories.NewUserQueryRepository(singleton.PostgresSingleton())
-	userStoreRepository         = userRepositories.NewUserStoreRepository(singleton.PostgresSingleton())
-	userRoleQueryRepository     = userRepositories.NewUserRoleQueryRepository(singleton.PostgresSingleton())
-	roleQueryRepository         = roleRepositories.NewRoleQueryRepository(singleton.PostgresSingleton())
-	roleStoreRepository         = roleRepositories.NewRoleStoreRepository(singleton.PostgresSingleton())
-	authUserQueryRepository     = authRepositories.NewAuthUserQueryRepository(singleton.PostgresSingleton())
-	authUserStoreRepository     = authRepositories.NewAuthUserStoreRepository(singleton.PostgresSingleton())
-	authRoleQueryRepository     = authRepositories.NewAuthRoleQueryRepository(singleton.PostgresSingleton())
-	log.Println("repositories initialized")
-}
-
-func initializeServices() {
-	userService = userServices.NewUserService(userQueryRepository, userStoreRepository, userRoleQueryRepository)
-	roleService = roleServices.NewRoleService(roleQueryRepository, roleStoreRepository)
-	authService = authServices.NewAuthService(authUserQueryRepository, authUserStoreRepository, authRoleQueryRepository)
-	log.Println("services initialized")
-}
-
 func initializeControllers() {
 	healthController.NewHealthController(router)
-	roleController.NewRoleController(router, roleService)
-	userController.NewUserController(router, userService)
-	authController.NewAuthController(router, authService)
 	log.Println("controllers initialized")
 }
 

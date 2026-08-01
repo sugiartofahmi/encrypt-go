@@ -1,14 +1,7 @@
 package migration
 
-import (
-	"gorm.io/gorm"
-
-	"go-service/entities"
-)
+import "gorm.io/gorm"
 
 func AutoMigrate(db *gorm.DB) error {
-	return db.AutoMigrate(
-		&entities.RoleEntity{},
-		&entities.UserEntity{},
-	)
+	return db.AutoMigrate()
 }
