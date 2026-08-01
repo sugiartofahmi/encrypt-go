@@ -20,11 +20,18 @@ import (
 	"go-service/infrastructure/middlewares"
 	"go-service/infrastructure/singleton"
 
+	customerInterfaces "go-service/domain/customer/interfaces"
+	customerRepositories "go-service/domain/customer/repositories"
+	customerServices "go-service/domain/customer/services"
+
 	healthController "go-service/presentation/api/health/controller"
+	customerController "go-service/presentation/api/v1/customer/controller"
 
 	redisFactory "go-service/infrastructure/redis/factories"
 	redisInterfaces "go-service/infrastructure/redis/interfaces"
 	redisServices "go-service/infrastructure/redis/services"
+
+	"go-service/infrastructure/crypto"
 
 	"github.com/opensearch-project/opensearch-go/v4/opensearchapi"
 
@@ -33,14 +40,19 @@ import (
 )
 
 var (
-	router            *gin.Engine
-	redisCache        redisInterfaces.RedisCacheInterface
-	execMigration     *string
-	flagMigration     *string
-	migrationFileName *string
-	autoMigrateFlag   *string
-	flagSeeder        *string
-	seederTarget      *string
+	router                  *gin.Engine
+	redisCache              redisInterfaces.RedisCacheInterface
+	cryptoProvider          *crypto.Provider
+	cryptoBidx              *crypto.BlindIndexer
+	customerQueryRepository customerInterfaces.CustomerQueryRepositoryInterface
+	customerStoreRepository customerInterfaces.CustomerStoreRepositoryInterface
+	customerService         customerInterfaces.CustomerServiceInterface
+	execMigration           *string
+	flagMigration           *string
+	migrationFileName       *string
+	autoMigrateFlag         *string
+	flagSeeder              *string
+	seederTarget            *string
 )
 
 func main() {
@@ -50,6 +62,8 @@ func main() {
 	runnerAutoMigrate()
 	runnerSeeder()
 	initializeRouter()
+	initializeRepositories()
+	initializeServices()
 	initializeControllers()
 	initializeHttpServer()
 }
@@ -89,6 +103,11 @@ func initializeSingleton() {
 
 	singleton.Init(httpClient, db, redis, opensearch)
 	redisCache = redisServices.NewRedisCacheService(redis)
+
+	// Single wiring point for KMS + DEK provider + blind indexer, fails
+	// fast (like the required deps above) on missing crypto env or
+	// LocalKMS in production.
+	cryptoProvider, cryptoBidx = crypto.NewFromConfig(db)
 
 	log.Println("singletons initialized")
 }
@@ -159,8 +178,20 @@ func initializeSchedulers() {
 	log.Println("schedulers initialized")
 }
 
+func initializeRepositories() {
+	customerQueryRepository = customerRepositories.NewCustomerQueryRepository(singleton.PostgresSingleton(), cryptoProvider, cryptoBidx)
+	customerStoreRepository = customerRepositories.NewCustomerStoreRepository(singleton.PostgresSingleton(), cryptoProvider, cryptoBidx)
+	log.Println("repositories initialized")
+}
+
+func initializeServices() {
+	customerService = customerServices.NewCustomerService(customerQueryRepository, customerStoreRepository)
+	log.Println("services initialized")
+}
+
 func initializeControllers() {
 	healthController.NewHealthController(router)
+	customerController.NewCustomerController(router, customerService)
 	log.Println("controllers initialized")
 }
 
